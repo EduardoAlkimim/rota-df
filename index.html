@@ -276,6 +276,20 @@ code{background:var(--surface-2);padding:1px 6px;border-radius:6px;font-size:13p
 .multi-box{background:#FFF7ED;border:1.5px solid #FDBA74;color:#9A3412;border-radius:var(--r-md);padding:10px 12px;margin:10px 0 4px;font-size:14.5px}
 .multi-box b{color:#C2410C;font-size:16px}
 .multi-box ul{margin:6px 0 0;padding-left:18px}
+.cam{position:fixed;inset:0;z-index:1950;background:#000;display:none;flex-direction:column;color:#fff}
+.cam.show{display:flex}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam-top{position:relative;z-index:2;display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:linear-gradient(rgba(0,0,0,.7),transparent)}
+.cam-top b{flex:1;font-size:17px}
+.cam-x{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:99px;padding:10px 16px;font-weight:800;font-size:15px}
+.cam-aim{position:absolute;left:8%;right:8%;top:30%;height:22%;z-index:1;border:3px solid rgba(255,255,255,.85);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.25)}
+.cam-aim.hit{border-color:#22C55E}
+.cam-aim.miss{border-color:#EF4444}
+.cam-res{position:absolute;left:10px;right:10px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:2;background:#fff;color:var(--fg);border-radius:18px;padding:12px 14px;min-height:64px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.cam-res .big{font-size:44px;font-weight:900;line-height:1;color:var(--accent)}
+.cam-res .spot{font-size:20px;font-weight:900;letter-spacing:.02em}
+.cam-res.miss{background:#FEE2E2}
+.cam-res .cnt{float:right;font-weight:800;color:var(--muted);font-size:14px}
 .sync-chip{display:none;align-items:center;gap:5px;font-size:12px;font-weight:700;border-radius:99px;padding:4px 9px;white-space:nowrap}
 .sync-chip.show{display:inline-flex}
 .sync-chip.ok{background:#DCFCE7;color:#15803D}
@@ -426,6 +440,9 @@ code{background:var(--surface-2);padding:1px 6px;border-radius:6px;font-size:13p
   <button data-tab="resumo"><span class="pill"><svg class="i"><use href="#i-chart"/></svg></span>Resumo</button>
 </nav>
 
+<div class="cam" id="cam"><video id="camVideo" playsinline muted autoplay></video><div class="cam-aim" id="camAim"></div>
+  <div class="cam-top"><b id="camTitle">Câmera</b><button class="cam-x" id="camClose">Fechar</button></div>
+  <div class="cam-res" id="camRes"></div></div>
 <div class="scrim" id="scrim"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
 <div class="snack" id="snack" role="status" aria-live="polite"><span id="snackText"></span><button id="snackBtn" hidden></button></div>
 <div class="busy" id="busy"><div class="spin"></div><div id="busyText"></div><button class="btn outline" id="busyBtn" hidden></button></div>
@@ -970,7 +987,7 @@ function renderRota(){
   if(pend.length > 1 || (pend.length && !S.matrix))
     h += `<button class="btn accent block xl cta" data-act="optimize">${ico('spark')}${S.matrix ? 'Otimizar de novo' : 'Otimizar rota'}</button>`;
   const withCode = pend.filter(s => s.code).length;
-  if(NATIVE && NATIVE.scanMode && withCode){
+  if(withCode && (NATIVE && NATIVE.scanMode || webCamOK())){
     const loaded = pend.filter(s => s.code && s.loaded).length;
     h += `<div class="row" style="margin-top:10px">
       <button class="btn outline" data-act="find">${ico('scan', 'sm')}Achar pela câmera</button>
@@ -1380,7 +1397,7 @@ document.addEventListener('click', e => {
   else if(act === 'optimize') optimize();
   else if(act === 'share') shareSummary();
   else if(act === 'scan'){ if(NATIVE && NATIVE.scanMode) NATIVE.scanMode('cadastro', JSON.stringify(allCodes())); else if(NATIVE) NATIVE.scan(); }
-  else if(act === 'find'){ if(NATIVE && NATIVE.scanMode) NATIVE.scanMode('achar', ''); }
+  else if(act === 'find'){ if(NATIVE && NATIVE.scanMode) NATIVE.scanMode('achar', ''); else webScan('achar'); }
   else if(act === 'load') startLoad();
   else if(act === 'import'){ if(NATIVE && NATIVE.importStart) NATIVE.importStart(); }
   else if(act === 'zone2') setZone2Time();
@@ -1602,7 +1619,8 @@ function startLoad(){
   pend.forEach(s => { if(fresh || !s.loadN){ delete s.spot; s.loadN = posOf(s.id); } });
   pend.forEach(s => { if(fresh || !s.spot){ const keep = s.spot; delete s.spot; s.spot = carSpot(s) || keep || 'Banco de trás'; } });
   saveNow();
-  NATIVE.scanMode('carregar', JSON.stringify(loadRoute()));
+  if(NATIVE && NATIVE.scanMode) NATIVE.scanMode('carregar', JSON.stringify(loadRoute()));
+  else webScan('carregar');
 }
 /* fluxo guiado do CD: escaneou -> localiza -> otimiza sozinho -> oferece carregar */
 let autoPrep = false;
@@ -1613,7 +1631,7 @@ async function checkPrep(){
   if(pend.filter(hasLL).length >= 2) await optimize();
   const sem = pend.filter(s => !hasLL(s)), aprox = pend.filter(s => s.geo === 'approx' || s.geo === 'area').length;
   const D = dayNodes().length >= 2 ? sumLegs(dayNodes()) : null;
-  const canLoad = !!(NATIVE && NATIVE.scanMode) && pend.some(s => s.code);
+  const canLoad = !!(NATIVE && NATIVE.scanMode || webCamOK()) && pend.some(s => s.code);
   openSheet(`<h2>Rota pronta</h2>
     <p class="help"><b>${S.stops.reduce((n, s) => n + Math.max(1, pkgCount(s)), 0)} pacotes</b> em <b>${pend.length} paradas</b>${D ? ` · ${kmFmt(D.d)} km · ~${durFmt(D.t)} dirigindo` : ''}</p>
     ${sem.length ? `<p class="help" style="color:var(--danger);font-weight:700">${sem.length} pacote(s) sem endereço ficaram no fim da rota. Dá pra corrigir depois em Editar.</p>` : ''}
@@ -1836,7 +1854,7 @@ function seqLabel(s){
 }
 function sheetReady(nPkgs){
   const pend = pendingOrder(), sem = pend.filter(s => !hasLL(s)).length, semNome = pend.filter(s => !s.name).length;
-  const canLoad = !!(NATIVE && NATIVE.scanMode) && pend.some(s => s.code);
+  const canLoad = !!(NATIVE && NATIVE.scanMode || webCamOK()) && pend.some(s => s.code);
   const D = dayNodes().length >= 2 ? sumLegs(dayNodes()) : null;
   const pkTot = pend.reduce((n, s) => n + Math.max(1, pkgCount(s)), 0), multi = pend.filter(s => pkgCount(s) > 1);
   openSheet(`<h2>Rota na ordem da planilha</h2>
@@ -1844,7 +1862,7 @@ function sheetReady(nPkgs){
     <p class="help">em <b>${pend.length} paradas</b>${D ? ` · ~${kmFmt(D.d)} km` : ''}</p>
     ${multi.length ? `<div class="multi-box">${ico('box', 'sm')} <b>${multi.length} endereço(s) com mais de 1 pacote</b> (${multi.reduce((n, s) => n + pkgCount(s), 0)} pacotes). Eles aparecem juntos numa parada só, com o aviso <span class="multi">${ico('box', 'sm')}2 pacotes · mesmo endereço</span></div>` : ''}
     ${sem ? `<p class="help" style="color:var(--warn);font-weight:600">${sem} parada(s) sem coordenada – o app vai procurar o endereço.</p>` : ''}
-    ${canLoad && semNome ? `<p class="help">A planilha não tem o nome do cliente. No <b>Carregar carro</b>, bipe cada pacote na hora de pôr no carro: o app mostra o número e <b>lê o nome na etiqueta</b>.</p>` : ''}
+    ${canLoad && semNome && NATIVE ? `<p class="help">A planilha não tem o nome do cliente. No <b>Carregar carro</b>, bipe cada pacote na hora de pôr no carro: o app mostra o número e <b>lê o nome na etiqueta</b>.</p>` : ''}
     ${canLoad ? `<button class="btn primary block xl" data-m="load">${ico('box')}Carregar o carro</button>` : ''}
     <div class="row"><button class="btn outline xl" data-m="opt">${ico('spark')}Otimizar</button><button class="btn ${canLoad ? 'outline' : 'primary'} xl" data-m="cancel">${ico('list')}Ver a rota</button></div>`,
     {load: () => { setTimeout(startLoad, 50); }, opt: () => { setTimeout(optimize, 50); }});
@@ -2234,6 +2252,105 @@ function checkInviteLink(){
   setTimeout(() => syncJoin(code), 300);
 }
 
+/* ================= Câmera no navegador (iPhone): código de barras com ZXing ================= */
+let camReader = null, camMode = '', camLast = {code:'', t:0}, camAudio = null, camBusy = false;
+const webCamOK = () => !NATIVE && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+function loadZXing(){
+  if(window.ZXing) return Promise.resolve();
+  return new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'vendor/zxing.min.js'; sc.onload = ok; sc.onerror = () => bad(new Error('não consegui carregar o leitor')); document.head.appendChild(sc); });
+}
+/* tudo que pode ser o código do pacote dentro do que a câmera leu */
+function codeCands(raw){
+  const up = String(raw || '').toUpperCase().trim(), out = new Set([up, up.replace(/\s+/g, '')]);
+  (up.match(/[A-Z]{2,5}\d{8,}[A-Z0-9]{0,4}/g) || []).forEach(c => out.add(c));
+  (up.match(/[A-Z0-9]{8,}/g) || []).forEach(c => out.add(c));
+  return [...out].filter(Boolean);
+}
+function stopByScan(raw){
+  const cands = codeCands(raw);
+  let s = stopByCode(cands);
+  if(!s) s = S.stops.find(x => codesOf(x).some(c => cands.some(k => k.length >= 8 && c.length >= 8 && (c.endsWith(k) || k.endsWith(c) || k.includes(c)))));
+  return {s, code:cands.find(k => /[A-Z]{2,5}\d{8,}/.test(k)) || cands[0] || ''};
+}
+function camBeep(ok){
+  buzz(ok ? 60 : [80, 60, 80]);
+  try{
+    const a = camAudio; if(!a) return;
+    const o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = ok ? 1320 : 330; g.gain.value = .15; o.connect(g); g.connect(a.destination);
+    o.start(); o.stop(a.currentTime + (ok ? .12 : .3));
+  }catch(e){}
+}
+function camLoadedCount(){
+  const pend = pendingOrder().filter(s => s.code);
+  return `${pend.filter(s => s.loaded).length}/${pend.length} no carro`;
+}
+function camShow(html, cls, aim){
+  const r = $('#camRes'); r.className = 'cam-res' + (cls ? ' ' + cls : ''); r.innerHTML = html;
+  const a = $('#camAim'); a.className = 'cam-aim' + (aim ? ' ' + aim : '');
+  if(aim) setTimeout(() => { if(a.className.includes(aim)) a.className = 'cam-aim'; }, 900);
+}
+function camIdle(){
+  camShow(camMode === 'carregar'
+    ? `<span class="cnt">${camLoadedCount()}</span><b>Aponte para o código de barras do pacote</b><br><small class="muted">Mostro o número e onde colocar no carro.</small>`
+    : `<b>Aponte para o código de barras do pacote</b><br><small class="muted">Mostro de quem é e qual parada.</small>`);
+}
+async function webScan(mode){
+  if(!webCamOK()){ snack('Este navegador não deixa usar a câmera. Use “Achar pacote pelo código”.', null, null, 6000); return; }
+  camMode = mode; camLast = {code:'', t:0}; camBusy = false;
+  try{ camAudio = camAudio || new (window.AudioContext || window.webkitAudioContext)(); camAudio.resume && camAudio.resume(); }catch(e){}
+  $('#camTitle').textContent = mode === 'carregar' ? 'Carregar o carro' : 'Achar pacote';
+  $('#cam').classList.add('show'); camIdle();
+  try{
+    await loadZXing();
+    const Z = window.ZXing, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.CODE_93,
+      Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.ITF, Z.BarcodeFormat.DATA_MATRIX]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    camReader = new Z.BrowserMultiFormatReader(hints, 150);
+    const v = $('#camVideo'); v.setAttribute('playsinline', ''); v.muted = true;
+    await camReader.decodeFromConstraints({audio:false, video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}}, v,
+      (res) => { if(res) onCamCode(res.getText()); });
+  }catch(e){
+    camStop();
+    const msg = /NotAllowed|Permission/i.test(e.name + e.message) ? 'Permita a câmera: Ajustes > Safari > Câmera > Permitir (ou toque em “aA” na barra e libere a câmera).'
+      : /NotFound|Overconstrained/i.test(e.name) ? 'Não achei câmera neste aparelho.' : 'Câmera não abriu: ' + (e.message || e.name);
+    snack(msg, null, null, 8000);
+  }
+}
+function camStop(){
+  try{ camReader && camReader.reset(); }catch(e){}
+  camReader = null;
+  const v = $('#camVideo'); try{ v.srcObject && v.srcObject.getTracks().forEach(t => t.stop()); }catch(e){} v.srcObject = null;
+  $('#cam').classList.remove('show');
+}
+function onCamCode(text){
+  const now = Date.now();
+  if(camBusy || (text === camLast.code && now - camLast.t < 3000)) return; // mesmo pacote ainda na frente da câmera
+  camLast = {code:text, t:now};
+  const {s, code} = stopByScan(text);
+  if(camMode === 'achar'){
+    if(!s){ camBeep(false); camShow(`<b>Esse pacote não está na rota</b><br><small>código …${esc(code.slice(-6))}</small>`, 'miss', 'miss'); return; }
+    camBeep(true); camBusy = true; camShow('<b>Achei!</b>', '', 'hit');
+    setTimeout(() => { camBusy = false; camStop(); showFound(codesOf(s)); }, 250);
+    return;
+  }
+  if(!s){ camBeep(false); camShow(`<span class="cnt">${camLoadedCount()}</span><b>Não está na rota</b><br><small>código …${esc(code.slice(-6))} – separe este pacote</small>`, 'miss', 'miss'); return; }
+  const again = s.loaded;
+  if(!s.loadN) s.loadN = posOf(s.id);
+  if(!s.spot) s.spot = carSpot(s) || 'Banco de trás';
+  s.loaded = true; saveNow();
+  camBeep(true);
+  const n = pkgCount(s);
+  camShow(`<span class="cnt">${camLoadedCount()}</span><div class="big">#${s.loadN}</div>
+    <div class="spot">${esc((s.spot || '').toUpperCase())}</div>
+    ${s.name ? `<div style="font-weight:800;font-size:17px">${esc(s.name)}</div>` : ''}
+    <div style="font-size:14px">${esc(s.address)}</div>
+    <small class="muted">${esc([seqLabel(s), n > 1 ? n + ' pacotes neste endereço' : '', isDone(s) ? 'já ' + ST[s.status].t.toLowerCase() : '', again ? 'já estava no carro' : ''].filter(Boolean).join(' · '))}</small>`, '', 'hit');
+}
+$('#camClose').addEventListener('click', () => { const m = camMode; camStop(); if(m === 'carregar'){ render(); const f = pendingOrder().filter(s => s.code && !s.loaded).length; snack(f ? `Faltam ${f} pacote(s) para pôr no carro` : 'Todos os pacotes estão no carro'); } });
+document.addEventListener('visibilitychange', () => { if(document.hidden && $('#cam').classList.contains('show')) camStop(); });
+
 /* ---- achar pacote sem câmera: final do código, nome, Seq ou endereço ---- */
 function openSearch(){
   openSheet(`<h2>Achar pacote</h2><p class="help">Digite o final do código, o nome, o Seq ou parte do endereço.</p>
@@ -2258,6 +2375,7 @@ function openSearch(){
 
 /* Botão voltar do Android: retorna true se tratou */
 window.onAndroidBack = function(){
+  if($('#cam').classList.contains('show')){ camStop(); return true; }
   if($('#scrim').classList.contains('show')){ closeSheet(); return true; }
   if(pickTarget){ endPick(); return true; }
   if(currentTab !== 'rota'){ showTab('rota'); return true; }

@@ -1,7 +1,7 @@
 // Cache do app para abrir sem internet (mapa e busca de endereços precisam de internet).
-const CACHE = 'rotadf-v2';
+const CACHE = 'rotadf-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png',
-  './vendor/leaflet.css', './vendor/leaflet.js', './vendor/maplibre-gl.css', './vendor/maplibre-gl.js', './vendor/leaflet-maplibre-gl.js'];
+  './vendor/leaflet.css', './vendor/leaflet.js', './vendor/maplibre-gl.css', './vendor/maplibre-gl.js', './vendor/leaflet-maplibre-gl.js', './vendor/zxing.min.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
